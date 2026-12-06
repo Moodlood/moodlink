@@ -60,13 +60,14 @@ function updateConnectionStatus(connected, deviceName = 'Phone') {
   }
 }
 
-async function refreshPairingCode() {
+async function refreshPairingCode(forceRefresh = false) {
   try {
     const serverUrl = getServerUrl();
-    const res = await fetch(`${serverUrl}/api/qrcode`);
+    const qs = forceRefresh ? '?refresh=1' : '';
+    const res = await fetch(`${serverUrl}/api/qrcode${qs}`);
     if (!res.ok) return;
     const data = await res.json();
-    
+
     const qrContainer = document.getElementById('qr-code');
     if (qrContainer && data.qr) {
       qrContainer.innerHTML = `<img src="${data.qr}" alt="Pairing QR Code" style="width: 100%; height: 100%; object-fit: contain; border-radius: 8px;" />`;
@@ -82,8 +83,165 @@ async function refreshPairingCode() {
 
     const portSpan = document.getElementById('server-port');
     if (portSpan && data.port) portSpan.innerText = data.port;
+
+    renderAdapterSelector(data.interfaces, data.ip);
   } catch (err) {
     console.warn('Failed to load pairing code:', err);
+  }
+}
+
+function renderAdapterSelector(interfaces, selectedIp) {
+  const row = document.getElementById('adapter-row');
+  const select = document.getElementById('server-ip-select');
+  if (!row || !select) return;
+
+  if (!Array.isArray(interfaces) || interfaces.length <= 1) {
+    row.style.display = 'none';
+    return;
+  }
+
+  row.style.display = 'flex';
+  select.innerHTML = interfaces.map(iface => {
+    const tag = iface.recommended ? ' (Recommended)' : (iface.isVirtual ? ' (Virtual)' : '');
+    const sel = iface.address === selectedIp ? 'selected' : '';
+    return `<option value="${iface.address}" ${sel}>${iface.name} — ${iface.address}${tag}</option>`;
+  }).join('');
+}
+
+async function selectNetworkInterface(ip) {
+  try {
+    const serverUrl = getServerUrl();
+    const res = await fetch(`${serverUrl}/api/network/select`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      await refreshPairingCode(false);
+      showToast(`Switched LAN IP to ${data.ip}`, 'success');
+    } else {
+      showToast(data.error || 'Could not switch network adapter', 'error');
+    }
+  } catch (err) {
+    showToast('Failed to switch network adapter', 'error');
+  }
+}
+
+async function refreshDiagnostics() {
+  try {
+    const serverUrl = getServerUrl();
+    const res = await fetch(`${serverUrl}/api/diagnostics`);
+    if (!res.ok) return;
+    const diag = await res.json();
+
+    const fwEl = document.getElementById('diag-firewall');
+    const drvEl = document.getElementById('diag-driver');
+    const mixEl = document.getElementById('diag-mixer');
+    const fixBtn = document.getElementById('btn-fix-firewall');
+    const warnEl = document.getElementById('diag-warning');
+
+    if (fwEl && diag.firewall) {
+      if (diag.firewall.ok) {
+        fwEl.textContent = `Firewall: Ready (${diag.firewall.profile})`;
+        fwEl.className = 'diag-pill diag-ok';
+        if (fixBtn) fixBtn.style.display = 'none';
+      } else {
+        fwEl.textContent = `Firewall: Needs Setup (${diag.firewall.profile})`;
+        fwEl.className = 'diag-pill diag-warn';
+        if (fixBtn) fixBtn.style.display = 'inline-flex';
+      }
+    }
+
+    if (drvEl && diag.drivers) {
+      if (diag.drivers.mouseRunning) {
+        drvEl.textContent = 'Driver: Active';
+        drvEl.className = 'diag-pill diag-ok';
+      } else {
+        drvEl.textContent = 'Driver: Offline';
+        drvEl.className = 'diag-pill diag-warn';
+      }
+    }
+
+    if (mixEl && diag.drivers) {
+      if (diag.drivers.soundVolumeView) {
+        mixEl.textContent = 'Mixer: Ready';
+        mixEl.className = 'diag-pill diag-ok';
+      } else {
+        mixEl.textContent = 'Mixer: Missing';
+        mixEl.className = 'diag-pill diag-warn';
+      }
+    }
+
+    if (warnEl) {
+      if (diag.firewall && diag.firewall.warning) {
+        warnEl.textContent = diag.firewall.warning;
+        warnEl.style.display = 'block';
+      } else {
+        warnEl.style.display = 'none';
+      }
+    }
+
+    if (diag.interfaces) {
+      renderAdapterSelector(diag.interfaces, diag.ip);
+    }
+  } catch (err) {
+    console.warn('Diagnostics check failed:', err);
+  }
+}
+
+async function fixWindowsFirewall() {
+  const btn = document.getElementById('btn-fix-firewall');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Configuring...';
+  }
+  try {
+    const serverUrl = getServerUrl();
+    const res = await fetch(`${serverUrl}/api/firewall/fix`, { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      showToast(data.message || 'Windows Firewall configured', 'success');
+    } else {
+      showToast(data.error || 'Firewall setup canceled', 'error');
+    }
+    await refreshDiagnostics();
+  } catch (err) {
+    showToast('Failed to configure Windows Firewall', 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Fix Firewall';
+    }
+  }
+}
+
+async function openLogsFolder() {
+  try {
+    const serverUrl = getServerUrl();
+    await fetch(`${serverUrl}/api/open-logs`, { method: 'POST' });
+  } catch (err) {
+    showToast('Failed to open logs folder', 'error');
+  }
+}
+
+function switchPairingMethod(method) {
+  const wifiBtn = document.getElementById('method-wifi');
+  const btBtn = document.getElementById('method-bluetooth');
+  const wifiPanel = document.getElementById('pairing-wifi');
+  const btPanel = document.getElementById('pairing-bluetooth');
+
+  if (method === 'bluetooth') {
+    if (wifiBtn) wifiBtn.classList.remove('active');
+    if (btBtn) btBtn.classList.add('active');
+    if (wifiPanel) wifiPanel.style.display = 'none';
+    if (btPanel) btPanel.style.display = 'block';
+    scanBluetooth();
+  } else {
+    if (btBtn) btBtn.classList.remove('active');
+    if (wifiBtn) wifiBtn.classList.add('active');
+    if (btPanel) btPanel.style.display = 'none';
+    if (wifiPanel) wifiPanel.style.display = 'block';
   }
 }
 
@@ -107,6 +265,7 @@ async function initApp() {
     // Initial fetch
     await refreshPairingCode();
     await checkDeviceStatus();
+    refreshDiagnostics();
     
     // Periodic status poll to keep UI in sync
     setInterval(checkDeviceStatus, 3000);
@@ -199,6 +358,11 @@ function switchTab(tabId) {
   currentTab = tabId;
   
   // Tab specific logic
+  if (tabId === 'pairing') {
+    refreshPairingCode(false);
+    refreshDiagnostics();
+  }
+
   if (tabId === 'system') {
     refreshSystemInfo();
     refreshApps();
@@ -597,8 +761,8 @@ async function uploadFiles(files) {
       const formData = new FormData();
       formData.append('file', file);
       
-      const port = window.location.port || '3847';
-      const res = await fetch(`http://localhost:${port}/api/upload`, {
+      const serverUrl = getServerUrl();
+      const res = await fetch(`${serverUrl}/api/upload`, {
         method: 'POST',
         headers: { 'x-sender': 'desktop' },
         body: formData
@@ -620,8 +784,8 @@ async function uploadFiles(files) {
 
 async function openUploadsFolder() {
   try {
-    const port = window.location.port || '3847';
-    await fetch(`http://localhost:${port}/api/open-folder`, { method: 'POST' });
+    const serverUrl = getServerUrl();
+    await fetch(`${serverUrl}/api/open-folder`, { method: 'POST' });
   } catch (err) {
     showToast('Failed to open uploads folder', 'error');
   }
@@ -643,7 +807,7 @@ function addFileToList(fileInfo, direction) {
   };
   const icon = icons[ext] || '📁';
   const size = formatSize(fileInfo.size);
-  const port = window.location.port || '3847';
+  const serverUrl = getServerUrl();
   
   div.innerHTML = `
     <div class="file-icon">${icon}</div>
@@ -654,7 +818,7 @@ function addFileToList(fileInfo, direction) {
     <div class="file-actions" style="display: flex; gap: 6px;">
       ${direction === 'received' ? 
         `<button class="btn btn-sm btn-secondary" onclick="openUploadsFolder()" title="Open Folder">Open</button>
-         <button class="btn btn-sm btn-secondary" onclick="window.open('http://localhost:${port}/api/download/${fileInfo.savedAs}', '_blank')">Save</button>` : 
+         <button class="btn btn-sm btn-secondary" onclick="window.open('${serverUrl}/api/download/${fileInfo.savedAs}', '_blank')">Save</button>` : 
         `<span class="file-meta" style="color: var(--success); font-weight: 600;">✓ Sent</span>`
       }
     </div>
@@ -926,11 +1090,13 @@ function handleFastInput(data) {
     const visible = parts[3] !== '0';
     socket.emit('laser:move', { rx, ry, visible });
   } else if (type === 'ink') {
-    // Ink annotation point: ink:cmd:rx:ry
+    // Ink annotation point: ink:cmd:rx:ry:isNew:color
     const cmd = parts[1];
     const rx = parseFloat(parts[2]) || 0;
     const ry = parseFloat(parts[3]) || 0;
-    socket.emit('laser:ink', { cmd, rx, ry });
+    const isNew = parts[4] === '1' || parts[4] === 'true';
+    const color = parts[5] || '1';
+    socket.emit('laser:ink', { cmd, rx, ry, isNew, color });
   }
 }
 
@@ -1042,12 +1208,6 @@ async function toggleScreenMirror() {
     console.error('Error starting screen mirror:', err);
     showToast('Failed to capture screen', 'error');
   }
-}
-
-async function scanBluetooth() {
-  const list = document.getElementById('bt-devices');
-  list.innerHTML = '<div class="activity-empty"><div class="qr-loading">Scanning paired devices...</div></div>';
-  socket.emit('bluetooth:scan');
 }
 
 async function toggleWebcamMirror() {

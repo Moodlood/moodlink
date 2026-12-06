@@ -590,3 +590,85 @@ body {
 .toast-error { border-color: #ffffff; }
 @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 @keyframes fadeOut { to { opacity: 0; transform: translateX(50px); } }
+
+/* ─── Network Adapter Selector & Diagnostics ─────────── */
+.adapter-select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: #000000;
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+.adapter-select:focus,
+.adapter-select:hover {
+  border-color: var(--accent);
+}
+
+.diagnostics-box {
+  margin-top: 18px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: #080808;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+.diagnostics-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.diagnostics-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.diagnostics-actions {
+  display: flex;
+  gap: 6px;
+}
+.diagnostics-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.diag-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #141414;
+  color: var(--text-muted);
+}
+.diag-pill.diag-ok {
+  color: var(--success);
+  border-color: var(--success);
+  background: var(--success-dim);
+}
+.diag-pill.diag-warn {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+.diagnostics-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--accent);
+  line-height: 1.4;
+}
+.diagnostics-tip {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}

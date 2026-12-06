@@ -12,7 +12,8 @@ namespace MoodLinkBluetooth
         {
             if (args.Length == 0)
             {
-                Console.WriteLine("Error: Missing COM port argument");
+                Console.Error.WriteLine("Error: Missing COM port argument");
+                Console.Error.Flush();
                 return;
             }
 
@@ -27,8 +28,8 @@ namespace MoodLinkBluetooth
                 _port.Open();
 
                 Console.WriteLine("READY");
+                Console.Out.Flush();
 
-                // Read from stdin and send to COM port
                 string line;
                 while ((line = Console.ReadLine()) != null)
                 {
@@ -41,12 +42,13 @@ namespace MoodLinkBluetooth
             catch (Exception ex)
             {
                 Console.Error.WriteLine("Error: " + ex.Message);
+                Console.Error.Flush();
             }
             finally
             {
                 if (_port != null && _port.IsOpen)
                 {
-                    _port.Close();
+                    try { _port.Close(); } catch { }
                 }
             }
         }
@@ -58,6 +60,7 @@ namespace MoodLinkBluetooth
                 SerialPort sp = (SerialPort)sender;
                 string indata = sp.ReadLine();
                 Console.WriteLine(indata);
+                Console.Out.Flush();
             }
             catch (Exception) { }
         }

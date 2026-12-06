@@ -6,18 +6,20 @@
   "bin": "desktop/index.js",
   "scripts": {
     "start": "node desktop/index.js",
-    "build": "desktop\\server\\bin\\build_ui.bat && pkg . --targets node18-win-x64 --output dist/moodlink.exe"
+    "build:native": "desktop\\server\\bin\\build_ui.bat",
+    "test": "node --test tests/*.test.js",
+    "build": "npm run build:native && pkg . --targets node18-win-x64 --output dist/moodlink.exe"
   },
   "pkg": {
     "assets": [
       "desktop/renderer/**/*",
       "desktop/server/bin/ui.exe",
+      "desktop/server/bin/mouse.exe",
+      "desktop/server/bin/bt-serial.exe",
+      "desktop/server/bin/SoundVolumeView.exe",
       "desktop/server/bin/Microsoft.Web.WebView2.Core.dll",
       "desktop/server/bin/Microsoft.Web.WebView2.WinForms.dll",
       "desktop/server/bin/WebView2Loader.dll",
-      "desktop/server/bin/SoundVolumeView.exe",
-      "desktop/server/bin/mouse.cs",
-      "desktop/server/bin/bt-serial.cs",
       "desktop/server/bin/icon.ico"
     ],
     "targets": [

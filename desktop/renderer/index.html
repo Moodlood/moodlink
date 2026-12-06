@@ -197,11 +197,11 @@
         <div class="pairing-container">
           <div class="card pairing-card">
             <div class="pairing-methods">
-              <button class="method-btn active" data-method="wifi" id="method-wifi">
+              <button class="method-btn active" data-method="wifi" id="method-wifi" onclick="switchPairingMethod('wifi')">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
                 WiFi
               </button>
-              <button class="method-btn" data-method="bluetooth" id="method-bluetooth">
+              <button class="method-btn" data-method="bluetooth" id="method-bluetooth" onclick="switchPairingMethod('bluetooth')">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
                 Bluetooth
               </button>
@@ -235,12 +235,36 @@
                     <span class="info-label">Port</span>
                     <span class="info-value" id="server-port">Loading...</span>
                   </div>
+                  <div class="info-row" id="adapter-row" style="display:none; flex-direction:column; align-items:stretch; gap:6px;">
+                    <span class="info-label">Network Adapter</span>
+                    <select id="server-ip-select" class="adapter-select" onchange="selectNetworkInterface(this.value)"></select>
+                  </div>
                 </div>
               </div>
-              <button class="btn btn-secondary" id="btn-refresh-code" onclick="refreshPairingCode()">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-                Refresh Code
-              </button>
+              <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+                <button class="btn btn-secondary" id="btn-refresh-code" onclick="refreshPairingCode(true)">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  Refresh Code
+                </button>
+              </div>
+
+              <!-- Connection Health & Firewall Diagnostics -->
+              <div class="diagnostics-box" id="diagnostics-box">
+                <div class="diagnostics-header">
+                  <span class="diagnostics-title">PC Readiness &amp; Diagnostics</span>
+                  <div class="diagnostics-actions">
+                    <button class="btn btn-sm btn-primary" id="btn-fix-firewall" onclick="fixWindowsFirewall()" style="display:none;">Fix Firewall</button>
+                    <button class="btn btn-sm btn-secondary" onclick="openLogsFolder()">Open Logs</button>
+                  </div>
+                </div>
+                <div class="diagnostics-pills">
+                  <span class="diag-pill" id="diag-firewall">Firewall: Checking...</span>
+                  <span class="diag-pill" id="diag-driver">Driver: Checking...</span>
+                  <span class="diag-pill" id="diag-mixer">Mixer: Checking...</span>
+                </div>
+                <p class="diagnostics-note" id="diag-warning" style="display:none;"></p>
+                <p class="diagnostics-tip">Switching from another PC? Forget the saved PC in the mobile app and restart it before scanning.</p>
+              </div>
             </div>
 
             <!-- Bluetooth Pairing -->

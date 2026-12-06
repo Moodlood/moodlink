@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -17,22 +18,42 @@ namespace MoodLink
         [DllImport("user32.dll")]
         static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
+        [DllImport("user32.dll")]
+        static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        static extern bool SetProcessDpiAwarenessContext(IntPtr dpiFlag);
+
         const int SW_HIDE = 0;
+
+        static void EnableDpiAwareness()
+        {
+            try {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+                if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) {
+                    SetProcessDPIAware();
+                }
+            } catch {
+                try { SetProcessDPIAware(); } catch { }
+            }
+        }
 
         [STAThread]
         static void Main(string[] args)
         {
+            EnableDpiAwareness();
+
             try {
                 IntPtr console = GetConsoleWindow();
                 if (console != IntPtr.Zero)
                 {
                     ShowWindow(console, SW_HIDE);
                 }
-            } catch {}
+            } catch { }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            
+
             int port = 3847;
             if (args.Length > 0) {
                 int p;
@@ -59,6 +80,8 @@ namespace MoodLink
         private int port;
         private NotifyIcon trayIcon;
         private LaserForm laserForm;
+        private ManualResetEventSlim handleReady = new ManualResetEventSlim(false);
+        private long lastClipboardCaptureTick = 0;
 
         public const int WM_NCLBUTTONDOWN = 0xA1;
         public const int HT_CAPTION = 0x2;
@@ -68,7 +91,7 @@ namespace MoodLink
         public static extern int SendMessage(IntPtr hWnd, int Msg, int wParam, int lParam);
         [DllImport("user32.dll")]
         public static extern bool ReleaseCapture();
-        
+
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         static extern bool AddClipboardFormatListener(IntPtr hwnd);
@@ -98,11 +121,13 @@ namespace MoodLink
         {
             this.port = port;
             this.Text = "MoodLink";
-            this.Width = 1000;
-            this.Height = 700;
+            this.Width = 1040;
+            this.Height = 720;
+            this.MinimumSize = new Size(880, 580);
             this.FormBorderStyle = FormBorderStyle.None;
             this.StartPosition = FormStartPosition.CenterScreen;
-            this.BackColor = Color.FromArgb(0, 0, 0); // Strict Black
+            this.BackColor = Color.FromArgb(5, 5, 5); // Strict Black
+
             try {
                 string iconPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.ExecutablePath), "icon.ico");
                 if (System.IO.File.Exists(iconPath)) {
@@ -116,24 +141,57 @@ namespace MoodLink
 
             webView = new WebView2();
             webView.Dock = DockStyle.Fill;
+            webView.DefaultBackgroundColor = Color.FromArgb(5, 5, 5);
             this.Controls.Add(webView);
-            
+
             InitializeTray();
             InitializeAsync();
             StartStdinReader();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            handleReady.Set();
             InitializeNativeHooks();
+        }
+
+        private void SafeInvoke(MethodInvoker action)
+        {
+            try {
+                if (this.IsDisposed || !this.IsHandleCreated) return;
+                if (this.InvokeRequired) {
+                    this.BeginInvoke(action);
+                } else {
+                    action();
+                }
+            } catch { }
+        }
+
+        private void RestoreAndFocus()
+        {
+            this.Show();
+            if (this.WindowState == FormWindowState.Minimized) {
+                this.WindowState = FormWindowState.Normal;
+            }
+            this.TopMost = true;
+            this.TopMost = false;
+            this.Activate();
+            this.BringToFront();
         }
 
         private void InitializeNativeHooks()
         {
             try {
                 AddClipboardFormatListener(this.Handle);
-            } catch {}
+            } catch { }
 
             try {
-                winEventDelegate = new WinEventDelegate(WinEventProc);
-                hookHandle = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, winEventDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
-            } catch {}
+                if (hookHandle == IntPtr.Zero) {
+                    winEventDelegate = new WinEventDelegate(WinEventProc);
+                    hookHandle = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, winEventDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
+                }
+            } catch { }
         }
 
         private void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
@@ -144,11 +202,12 @@ namespace MoodLink
                     uint pid;
                     GetWindowThreadProcessId(hwnd, out pid);
                     if (pid > 0) {
-                        var proc = System.Diagnostics.Process.GetProcessById((int)pid);
-                        string procName = proc.ProcessName.ToLower();
+                        var proc = Process.GetProcessById((int)pid);
+                        string procName = proc.ProcessName.ToLowerInvariant();
                         Console.WriteLine("app_foreground " + procName);
+                        Console.Out.Flush();
                     }
-                } catch {}
+                } catch { }
             }
         }
 
@@ -164,9 +223,13 @@ namespace MoodLink
         private void HandleClipboardUpdate()
         {
             try {
+                long now = Environment.TickCount;
+                if (Math.Abs(now - lastClipboardCaptureTick) < 400) return;
+
                 if (Clipboard.ContainsImage()) {
                     Image img = Clipboard.GetImage();
                     if (img != null) {
+                        lastClipboardCaptureTick = now;
                         string userDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                         string clipboardDir = System.IO.Path.Combine(userDir, "Downloads", "MoodLinkUploads", "clipboard");
                         if (!System.IO.Directory.Exists(clipboardDir)) {
@@ -177,29 +240,22 @@ namespace MoodLink
                         img.Save(fullPath, System.Drawing.Imaging.ImageFormat.Png);
                         img.Dispose();
                         Console.WriteLine("clipboard_image_captured " + filename);
+                        Console.Out.Flush();
                     }
                 }
-            } catch {}
+            } catch { }
         }
 
         private void InitializeTray()
         {
             trayIcon = new NotifyIcon();
-            trayIcon.Text = "MoodLink — Running";
+            trayIcon.Text = "MoodLink — Ready";
             trayIcon.Icon = this.Icon;
             trayIcon.Visible = true;
-            trayIcon.DoubleClick += (s, e) => {
-                this.Show();
-                this.WindowState = FormWindowState.Normal;
-                this.BringToFront();
-            };
+            trayIcon.DoubleClick += (s, e) => RestoreAndFocus();
 
             var contextMenu = new ContextMenu();
-            contextMenu.MenuItems.Add("Open MoodLink", (s, e) => {
-                this.Show();
-                this.WindowState = FormWindowState.Normal;
-                this.BringToFront();
-            });
+            contextMenu.MenuItems.Add("Open MoodLink", (s, e) => RestoreAndFocus());
             contextMenu.MenuItems.Add("-");
             contextMenu.MenuItems.Add("Quit MoodLink", (s, e) => {
                 trayIcon.Visible = false;
@@ -214,6 +270,10 @@ namespace MoodLink
             if (laserForm == null || laserForm.IsDisposed)
             {
                 laserForm = new LaserForm();
+            }
+            Rectangle primaryBounds = Screen.PrimaryScreen.Bounds;
+            if (laserForm.Bounds != primaryBounds) {
+                laserForm.Bounds = primaryBounds;
             }
             if (!laserForm.Visible)
             {
@@ -238,18 +298,26 @@ namespace MoodLink
         private void StartStdinReader()
         {
             Thread t = new Thread(() => {
+                handleReady.Wait(5000);
                 while (true)
                 {
                     string line = Console.ReadLine();
                     if (line == null) break; // EOF
                     line = line.Trim();
-                    
+
                     try {
-                        if (line.StartsWith("tray_status "))
+                        if (line == "window_focus")
                         {
-                            string status = line.Substring(12);
-                            this.Invoke((MethodInvoker)delegate {
-                                trayIcon.Text = "MoodLink — " + status;
+                            SafeInvoke((MethodInvoker)delegate {
+                                RestoreAndFocus();
+                            });
+                        }
+                        else if (line.StartsWith("tray_status "))
+                        {
+                            string status = "MoodLink — " + line.Substring(12);
+                            if (status.Length > 63) status = status.Substring(0, 63);
+                            SafeInvoke((MethodInvoker)delegate {
+                                if (trayIcon != null) trayIcon.Text = status;
                             });
                         }
                         else if (line.StartsWith("laser_move "))
@@ -258,27 +326,26 @@ namespace MoodLink
                             if (parts.Length == 3) {
                                 float x = float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
                                 float y = float.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
-                                this.Invoke((MethodInvoker)delegate {
+                                SafeInvoke((MethodInvoker)delegate {
                                     ShowLaser(x, y);
                                 });
                             }
                         }
                         else if (line == "laser_hide")
                         {
-                            this.Invoke((MethodInvoker)delegate {
+                            SafeInvoke((MethodInvoker)delegate {
                                 HideLaser();
                             });
                         }
                         else if (line.StartsWith("ink_point "))
                         {
-                            // ink_point rx ry isNew colorType
                             var parts = line.Split(' ');
                             if (parts.Length >= 5) {
                                 float rx = float.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
                                 float ry = float.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
                                 bool isNew = parts[3] == "1";
                                 int col = int.Parse(parts[4]);
-                                this.Invoke((MethodInvoker)delegate {
+                                SafeInvoke((MethodInvoker)delegate {
                                     EnsureLaserForm();
                                     laserForm.AddInkPoint(rx, ry, isNew, col);
                                 });
@@ -286,7 +353,7 @@ namespace MoodLink
                         }
                         else if (line == "ink_clear")
                         {
-                            this.Invoke((MethodInvoker)delegate {
+                            SafeInvoke((MethodInvoker)delegate {
                                 if (laserForm != null && !laserForm.IsDisposed) laserForm.ClearInk();
                             });
                         }
@@ -299,31 +366,74 @@ namespace MoodLink
 
         async void InitializeAsync()
         {
-            var env = await CoreWebView2Environment.CreateAsync(null, System.IO.Path.GetTempPath());
-            await webView.EnsureCoreWebView2Async(env);
-            
-            webView.CoreWebView2.Navigate(string.Format("http://localhost:{0}", port));
-            webView.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
-            
-            await webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(@"
-                window.addEventListener('mousedown', function(e) {
-                    if (e.target.closest('#btn-close') || e.target.closest('.btn-close')) {
-                        window.chrome.webview.postMessage('close');
-                        return;
+            try {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string userDataFolder = System.IO.Path.Combine(localAppData, "MoodLink", "WebView2");
+                if (!System.IO.Directory.Exists(userDataFolder)) {
+                    System.IO.Directory.CreateDirectory(userDataFolder);
+                }
+
+                var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+                await webView.EnsureCoreWebView2Async(env);
+
+                webView.CoreWebView2.PermissionRequested += (s, e) => {
+                    if (e.Uri != null && (e.Uri.StartsWith("http://localhost:") || e.Uri.StartsWith("http://127.0.0.1:"))) {
+                        e.State = CoreWebView2PermissionState.Allow;
                     }
-                    if (e.target.closest('#btn-minimize') || e.target.closest('#btn-min') || e.target.closest('.btn-min')) {
-                        window.chrome.webview.postMessage('minimize');
-                        return;
-                    }
-                    if (e.target.closest('#btn-maximize') || e.target.closest('#btn-max') || e.target.closest('.btn-max')) {
-                        window.chrome.webview.postMessage('maximize');
-                        return;
-                    }
-                    if (e.target.closest('#titlebar') || e.target.closest('.titlebar') || e.target.closest('.titlebar-drag')) {
-                        window.chrome.webview.postMessage('drag');
-                    }
-                });
-            ");
+                };
+
+                webView.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
+
+                await webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(@"
+                    window.addEventListener('mousedown', function(e) {
+                        if (e.target.closest('#btn-close') || e.target.closest('.btn-close')) {
+                            window.chrome.webview.postMessage('close');
+                            return;
+                        }
+                        if (e.target.closest('#btn-minimize') || e.target.closest('#btn-min') || e.target.closest('.btn-min')) {
+                            window.chrome.webview.postMessage('minimize');
+                            return;
+                        }
+                        if (e.target.closest('#btn-maximize') || e.target.closest('#btn-max') || e.target.closest('.btn-max')) {
+                            window.chrome.webview.postMessage('maximize');
+                            return;
+                        }
+                        if (e.target.closest('#titlebar') || e.target.closest('.titlebar') || e.target.closest('.titlebar-drag')) {
+                            window.chrome.webview.postMessage('drag');
+                        }
+                    });
+                ");
+
+                webView.CoreWebView2.Navigate(string.Format("http://localhost:{0}", port));
+            }
+            catch (WebView2RuntimeNotFoundException ex)
+            {
+                Console.Error.WriteLine("[UI] WebView2 Runtime not found: " + ex.Message);
+                Console.Error.Flush();
+                var res = MessageBox.Show(
+                    "MoodLink requires the Microsoft Edge WebView2 Runtime to display its desktop interface, but it is not installed on this PC.\n\nWould you like to open Microsoft's official WebView2 download page now?",
+                    "MoodLink — WebView2 Runtime Required",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning
+                );
+                if (res == DialogResult.Yes) {
+                    try { Process.Start("https://go.microsoft.com/fwlink/p/?LinkId=2124703"); } catch { }
+                }
+                if (trayIcon != null) trayIcon.Visible = false;
+                Application.Exit();
+                Environment.Exit(1);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("[UI] Failed to initialize WebView2: " + ex.ToString());
+                Console.Error.Flush();
+                MessageBox.Show(
+                    "MoodLink could not initialize its desktop interface:\n\n" + ex.Message + "\n\nYou can still open http://localhost:" + port + " in your browser.",
+                    "MoodLink — Startup Warning",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error
+                );
+            }
         }
 
         private void CoreWebView2_WebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -360,8 +470,8 @@ namespace MoodLink
                 try {
                     RemoveClipboardFormatListener(this.Handle);
                     if (hookHandle != IntPtr.Zero) UnhookWinEvent(hookHandle);
-                } catch {}
-                trayIcon.Visible = false;
+                } catch { }
+                if (trayIcon != null) trayIcon.Visible = false;
             }
         }
     }
@@ -380,21 +490,22 @@ namespace MoodLink
             this.Bounds = Screen.PrimaryScreen.Bounds;
             this.TopMost = true;
             this.ShowInTaskbar = false;
-            
-            // Transparent click-through
+
             this.BackColor = Color.Magenta;
             this.TransparencyKey = Color.Magenta;
 
             fadeTimer = new System.Windows.Forms.Timer();
-            fadeTimer.Interval = 40; // ~25 FPS fade engine
+            fadeTimer.Interval = 40;
             fadeTimer.Tick += (s, e) => {
-                if (inkPoints.Count > 0)
-                {
-                    long now = Environment.TickCount;
-                    // Remove points older than 3.5 seconds
-                    inkPoints.RemoveAll(p => (now - p.Timestamp) > 3500);
-                    this.Invalidate();
+                bool changed = false;
+                lock (inkPoints) {
+                    if (inkPoints.Count > 0) {
+                        long now = Environment.TickCount;
+                        inkPoints.RemoveAll(p => (now - p.Timestamp) > 3500);
+                        changed = true;
+                    }
                 }
+                if (changed) this.Invalidate();
             };
             fadeTimer.Start();
         }
@@ -426,9 +537,8 @@ namespace MoodLink
 
         public void AddInkPoint(float rx, float ry, bool isNewStroke, int colorType)
         {
-            // Strict theme: Neon Yellow #facc15 or Neon Green #22c55e
             Color col = (colorType == 1) ? Color.FromArgb(250, 204, 21) : Color.FromArgb(34, 197, 94);
-            lock(inkPoints) {
+            lock (inkPoints) {
                 inkPoints.Add(new StrokePoint {
                     Point = new PointF(rx * this.Width, ry * this.Height),
                     Timestamp = Environment.TickCount,
@@ -441,7 +551,7 @@ namespace MoodLink
 
         public void ClearInk()
         {
-            lock(inkPoints) {
+            lock (inkPoints) {
                 inkPoints.Clear();
             }
             this.Invalidate();
@@ -451,11 +561,10 @@ namespace MoodLink
         {
             base.OnPaint(e);
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            
+
             long now = Environment.TickCount;
 
-            // Render fading ink strokes
-            lock(inkPoints)
+            lock (inkPoints)
             {
                 for (int i = 1; i < inkPoints.Count; i++)
                 {
@@ -478,7 +587,6 @@ namespace MoodLink
                 }
             }
 
-            // Draw a glowing green laser dot with white core if visible
             if (showPointer)
             {
                 float radius = 10f;
